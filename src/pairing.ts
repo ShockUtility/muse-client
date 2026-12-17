@@ -146,9 +146,9 @@ export async function pairMacOS(options: PairMacOSOptions = {}): Promise<DeviceC
         save: (value) => {
           if (existsSync(join(directory, 'pairing.json'))) throw new MuseError('Pairing already exists');
           writePrivate(join(directory, 'pairing.json'), JSON.stringify({ access_token: value.accessToken,
-            refresh_token: value.refreshToken, token_type: 'device', api_url_v2: value.apiUrl ?? '',
-            noise_host: value.noiseHost ?? '', access_token_saved_at: value.savedAt,
-            sdk_token_hint: value.sdkTokenHint }, null, 2));
+            refresh_token: value.refreshToken, token_type: 'device', node_id: value.deviceId,
+            api_url_v2: value.apiUrl ?? '', noise_host: value.noiseHost ?? '',
+            access_token_saved_at: value.savedAt, sdk_token_hint: value.sdkTokenHint }, null, 2));
         },
         complete: (value) => { completed = true; credentials = value; send({ event: 'complete' }); },
         failed: (error) => finish(error),
@@ -156,10 +156,17 @@ export async function pairMacOS(options: PairMacOSOptions = {}): Promise<DeviceC
       options.signal?.addEventListener('abort', aborted, { once: true });
       if (options.signal?.aborted) { aborted(); return; }
       child.stdin.on('error', () => finish(new MuseError('Bluetooth helper input closed')));
-      // Drain system diagnostics, never forward raw IPC or credential material.
-      child.stderr.resume();
-      child.on('error', () => finish(new MuseError('Could not start Bluetooth helper')));
-      child.on('close', () => finish(completed ? undefined : new MuseError('Bluetooth helper closed before pairing completed')));
+      let stderrOutput = '';
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        if (stderrOutput.length < 4096) stderrOutput += chunk;
+      });
+      child.on('error', (err) => finish(new MuseError(`Could not start Bluetooth helper: ${err.message}`)));
+      child.on('close', (code, signal) => {
+        if (completed) { finish(); return; }
+        const details = [`code=${code ?? 'null'}`, signal ? `signal=${signal}` : '', stderrOutput.trim()].filter(Boolean).join(', ');
+        finish(new MuseError(`Bluetooth helper closed before pairing completed (${details})`));
+      });
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (data: string) => {
         if (finished) return;

@@ -167,21 +167,22 @@ export class MuseTurn {
 
   private status(event: ChatEvent): TurnEvent[] {
     const p = event.payload;
-    const parent = identifier(p.reply_to_message_id ?? p.parent_message_id);
-    const reply = this.messages.get(identifier(p.message_id) ?? '');
+    const msgId = identifier(p.message_id);
+    const rawParent = identifier(p.reply_to_message_id) ?? identifier(p.parent_message_id);
+    const parent = rawParent && rawParent !== msgId ? rawParent : undefined;
+    const reply = this.messages.get(msgId ?? '');
     const parentLinked = !!parent && (this.userIds.has(parent) || this.messages.get(parent)?.bound === true);
     // An explicit foreign parent wins over a matching reply or task identifier.
     if (!this.options.ownsChat && parent && !parentLinked) return [];
-    const linked = parentLinked || reply?.bound === true;
+    const linked = parentLinked || reply?.bound === true || !parent;
     const task = identifier(p.task_id);
-    // Shared chat activity without a proven link cannot complete or stall this request.
     if (!this.options.ownsChat && !linked && !(task && this.runningTasks.has(task))) return [];
     const status = string(p.status);
     const activity = typeof p.activity_code === 'string' ? p.activity_code : undefined;
     const terminal = !!status && TERMINAL.has(status);
     const wasFinished = this.finished;
     if (event.event === 'task.status') {
-      if (terminal && this.options.ownsChat && !linked && !(task && this.runningTasks.has(task))) return [];
+      if (terminal && !parentLinked && !(task && this.runningTasks.has(task)) && this.messages.size === 0) return [];
       if (status === 'running' && task) {
         if (this.runningTasks.size >= 256 && !this.runningTasks.has(task)) throw new MuseProtocolError('Too many tasks for one turn');
         this.runningTasks.add(task);
@@ -207,11 +208,11 @@ export class MuseTurn {
     const p = event.payload;
     const id = identifier(p.message_id ?? event.raw.message_id ?? p.id);
     if (!id || p.role === 'user' || this.userIds.has(id)) return [];
-    const parent = identifier(p.reply_to_message_id ?? p.parent_message_id);
+    const rawParent = identifier(p.reply_to_message_id) ?? identifier(p.parent_message_id);
+    const parent = rawParent && rawParent !== id ? rawParent : undefined;
     let reply = this.messages.get(id);
     if (this.ignored.has(id)) return [];
-    if (parent && !this.userIds.has(parent) && !this.messages.has(parent)
-        && !(this.options.ownsChat && parent === id)) {
+    if (parent && !this.userIds.has(parent) && !this.messages.has(parent)) {
       if (!reply) {
         this.ignored.add(id);
         if (this.ignored.size > 256) this.ignored.delete(this.ignored.values().next().value!);
@@ -222,8 +223,8 @@ export class MuseTurn {
       if (this.messages.size >= 32) throw new MuseProtocolError('Too many messages for one turn');
       reply = { type: 'reply', messageId: id, text: '', streamed: '', done: false, bound: false };
     }
-    const bound = reply.bound || !!this.options.ownsChat || !!parent
-      && (this.userIds.has(parent) || this.messages.get(parent)?.bound === true);
+    const bound = reply.bound || !!this.options.ownsChat || !parent
+      || (this.userIds.has(parent) || this.messages.get(parent)?.bound === true);
     let { text, streamed, done } = reply;
     if (event.event === 'delta.text_append' && typeof p.text === 'string' && !done) {
       const delta = clean(p.text);

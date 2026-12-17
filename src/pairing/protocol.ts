@@ -24,7 +24,7 @@ export interface PairingIdentity { mac: string; nodeId: string; deviceId: string
 export function identityFromMac(mac: string): PairingIdentity {
   if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(mac)) throw new MuseProtocolError('Invalid device identity');
   const suffix = mac.replaceAll(':', '').slice(-6);
-  return { mac, nodeId: `homelink-${suffix}`, deviceId: `hatch-link:${mac}`, name: `MuseGadget${suffix.toUpperCase()}` };
+  return { mac, nodeId: `gadget-${suffix}`, deviceId: `hatch-link:${mac}`, name: `MuseGadget${suffix.toUpperCase()}` };
 }
 export function newIdentity(): PairingIdentity {
   const raw = randomBytes(6);
@@ -44,7 +44,7 @@ export class PairingSession {
     readonly identity: PairingIdentity,
     readonly version = '0.1.0',
     private readonly testOptions: { privateKey?: Buffer; nonce?: Buffer; now?: () => number } = {},
-  ) {}
+  ) { }
   private now(): number { return this.testOptions.now?.() ?? performance.now(); }
   reset(): void {
     this.rx?.fill(0); this.tx?.fill(0);
@@ -57,8 +57,10 @@ export class PairingSession {
     }
   }
   info(): Record<string, unknown> {
-    return { device_id: this.identity.deviceId, mac: this.identity.mac, model: 'hatch_link',
-      pairing_protocol: 5, pairing_auth: 'none', pairing_auth_epoch: 0, pairing_policy: 'confirm_app' };
+    return {
+      device_id: this.identity.deviceId, mac: this.identity.mac, model: 'hatch_link',
+      pairing_protocol: 5, pairing_auth: 'none', pairing_auth_epoch: 0, pairing_policy: 'confirm_app'
+    };
   }
   hello(command: Record<string, unknown>): Record<string, unknown> {
     this.reset();
@@ -88,9 +90,11 @@ export class PairingSession {
     secret.fill(0); shared.fill(0);
     this.received = this.sent = 0n;
     this.phase = 'waiting'; this.deadline = this.now() + 60000;
-    return { type: 'pairing_ready', version: 5, ...this.info(), node_id: this.identity.nodeId,
+    return {
+      type: 'pairing_ready', version: 5, ...this.info(), node_id: this.identity.nodeId,
       firmware_version: this.version, device_pub: encode(devicePub), device_nonce: encode(deviceNonce),
-      transcript_hash: encode(transcriptHash), session_id: this.sessionId };
+      transcript_hash: encode(transcriptHash), session_id: this.sessionId
+    };
   }
   decrypt(envelope: Record<string, unknown>): Record<string, unknown> {
     try {
@@ -128,8 +132,10 @@ export class PairingSession {
     const cipher = createCipheriv('aes-256-gcm', this.tx!, iv(1, counter));
     cipher.setAAD(Buffer.from(`${LABEL}|${this.sessionId}|d2m|${counter}`));
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-    return { type: 'pairing_encrypted', session_id: this.sessionId, counter: String(counter),
-      ciphertext: encode(ciphertext), tag: encode(cipher.getAuthTag()) };
+    return {
+      type: 'pairing_encrypted', session_id: this.sessionId, counter: String(counter),
+      ciphertext: encode(ciphertext), tag: encode(cipher.getAuthTag())
+    };
   }
 }
 
